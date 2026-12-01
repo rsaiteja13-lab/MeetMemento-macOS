@@ -10,6 +10,9 @@ struct SettingsView: View {
                 Toggle("Automatically record meetings", isOn: $settings.autoRecord)
                 Toggle("Include my voice", isOn: $settings.includeMicrophone)
                 Toggle("Keep MeetMemento running in the background", isOn: $settings.launchAtLogin)
+                Text("Recording begins only after a meeting window stays reliably detected. Completed recordings older than 90 days are deleted automatically to limit storage use.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Permissions") {

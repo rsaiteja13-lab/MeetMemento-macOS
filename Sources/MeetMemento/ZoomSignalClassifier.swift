@@ -72,6 +72,12 @@ enum MeetingSignalClassifier {
         "meeting recap", "meeting notes"
     ]
 
+    private static let zoomUtilityWindowTitles = [
+        "zoom", "zoom workplace", "participants", "chat", "settings",
+        "meeting controls", "notification", "zoom update", "zoom phone",
+        "zoom whiteboard"
+    ]
+
     static func isBrowser(bundleIdentifier: String, localizedName: String) -> Bool {
         let identity = "\(bundleIdentifier) \(localizedName)".lowercased()
         return browserTokens.contains { identity.contains($0) }
@@ -92,6 +98,27 @@ enum MeetingSignalClassifier {
 
     static func isVisibleMeetingHelperWindow(isOnScreen: Bool, alpha: Double) -> Bool {
         isOnScreen && alpha > 0.01
+    }
+
+    static func isPlausibleMeetingHelperWindow(
+        title rawTitle: String,
+        width: Double,
+        height: Double
+    ) -> Bool {
+        let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !title.isEmpty,
+              width >= 160,
+              height >= 90,
+              !zoomUtilityWindowTitles.contains(title),
+              !endedTokens.contains(where: title.contains) else { return false }
+
+        if isMeetingWindowTitle(title) || title.contains("zoom meeting") {
+            return true
+        }
+        // A Zoom meeting topic can be arbitrary text, but the main meeting
+        // surface is materially larger than the helper/notification windows
+        // that caused repeated false starts.
+        return width >= 640 && height >= 360
     }
 
     static func applicationProvider(
@@ -230,7 +257,9 @@ enum MeetingSignalClassifier {
         height: Double
     ) -> Bool {
         guard layer == 0, width >= 160, height >= 90 else { return false }
-        return ownedByMeetingHelper || isMeetingWindowTitle(title)
+        return ownedByMeetingHelper
+            ? isPlausibleMeetingHelperWindow(title: title, width: width, height: height)
+            : isMeetingWindowTitle(title)
     }
 
     private static func containsCallSignal(_ value: String) -> Bool {

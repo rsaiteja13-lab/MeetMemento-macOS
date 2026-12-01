@@ -72,6 +72,12 @@ struct MeetingDetector {
             let height = (bounds?["Height"] as? NSNumber)?.doubleValue ?? 0
             guard width >= 160, height >= 90,
                   let windowID = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { continue }
+            if ownedByMeetingHelper,
+               !MeetingSignalClassifier.isPlausibleMeetingHelperWindow(
+                    title: title,
+                    width: width,
+                    height: height
+               ) { continue }
             let bundleID = owner.bundleIdentifier ?? ""
             let name = owner.localizedName ?? ""
             guard let match = MeetingSignalClassifier.windowMatch(

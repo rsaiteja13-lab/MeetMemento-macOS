@@ -5,6 +5,11 @@ struct TrashMoveResult {
     let failures: [String]
 }
 
+struct RetentionCleanupResult {
+    let deletedIDs: Set<UUID>
+    let failures: [String]
+}
+
 @MainActor
 final class MeetingLibrary: ObservableObject {
     @Published private(set) var meetings: [MeetingRecord] = []
@@ -108,6 +113,28 @@ final class MeetingLibrary: ObservableObject {
         }
         reload()
         return TrashMoveResult(movedIDs: movedIDs, failures: failures)
+    }
+
+    /// Permanently removes completed recordings older than the retention
+    /// cutoff. Active and interrupted sessions have no saved metadata and are
+    /// intentionally left untouched for recovery.
+    func deleteExpiredRecordings(now: Date = Date()) -> RetentionCleanupResult {
+        var deletedIDs = Set<UUID>()
+        var failures: [String] = []
+
+        for meeting in meetings where MeetingRetentionPolicy.shouldDelete(
+            endedAt: meeting.endedAt,
+            now: now
+        ) {
+            do {
+                try FileManager.default.removeItem(at: folder(for: meeting))
+                deletedIDs.insert(meeting.id)
+            } catch {
+                failures.append(error.localizedDescription)
+            }
+        }
+        if !deletedIDs.isEmpty { reload() }
+        return RetentionCleanupResult(deletedIDs: deletedIDs, failures: failures)
     }
 }
 

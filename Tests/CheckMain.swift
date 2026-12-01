@@ -48,6 +48,21 @@ struct MeetMementoChecks {
         precondition(!MeetingSignalClassifier.isVisibleMeetingHelperWindow(isOnScreen: false, alpha: 1))
         precondition(!MeetingSignalClassifier.isVisibleMeetingHelperWindow(isOnScreen: true, alpha: 0))
         precondition(MeetingSignalClassifier.isVisibleMeetingHelperWindow(isOnScreen: true, alpha: 1))
+        precondition(!MeetingSignalClassifier.isPlausibleMeetingHelperWindow(
+            title: "Notification",
+            width: 800,
+            height: 600
+        ))
+        precondition(!MeetingSignalClassifier.isPlausibleMeetingHelperWindow(
+            title: "Project discussion",
+            width: 320,
+            height: 180
+        ))
+        precondition(MeetingSignalClassifier.isPlausibleMeetingHelperWindow(
+            title: "Project discussion",
+            width: 800,
+            height: 600
+        ))
         precondition(ZoomSignalClassifier.isMeetingWindowTitle("Zoom Webinar"))
         precondition(!ZoomSignalClassifier.isMeetingWindowTitle("Zoom Workplace"))
         precondition(ZoomSignalClassifier.isMeetingWindow(
@@ -112,13 +127,24 @@ struct MeetMementoChecks {
         precondition(!CaptureStartupRecoveryPolicy.shouldRecover(state: .starting, elapsed: 19.9))
         precondition(CaptureStartupRecoveryPolicy.shouldRecover(state: .starting, elapsed: 20))
         precondition(!CaptureStartupRecoveryPolicy.shouldRecover(state: .recording, elapsed: 60))
-        precondition(!MeetingLifecyclePolicy.shouldStart(after: 1))
-        precondition(MeetingLifecyclePolicy.shouldStart(after: 2))
+        precondition(!MeetingLifecyclePolicy.shouldStart(after: 7))
+        precondition(MeetingLifecyclePolicy.shouldStart(after: 8))
         precondition(!MeetingLifecyclePolicy.shouldStop(after: 8))
         precondition(!MeetingLifecyclePolicy.shouldStop(after: 19))
         precondition(MeetingLifecyclePolicy.shouldStop(after: 20))
         precondition(!MeetingLifecyclePolicy.hasConfirmedMeetingEnded(after: 11))
         precondition(MeetingLifecyclePolicy.hasConfirmedMeetingEnded(after: 12))
+        precondition(MeetingLifecyclePolicy.automaticRestartDelay(afterRecordingDuration: 20) == 120)
+        precondition(MeetingLifecyclePolicy.automaticRestartDelay(afterRecordingDuration: 60) == 15)
+        let retentionNow = Date(timeIntervalSince1970: 2_000_000_000)
+        precondition(MeetingRetentionPolicy.shouldDelete(
+            endedAt: retentionNow.addingTimeInterval(-(MeetingRetentionPolicy.retentionInterval + 1)),
+            now: retentionNow
+        ))
+        precondition(!MeetingRetentionPolicy.shouldDelete(
+            endedAt: retentionNow.addingTimeInterval(-MeetingRetentionPolicy.retentionInterval),
+            now: retentionNow
+        ))
         print("MeetMemento checks passed")
     }
 }

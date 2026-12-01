@@ -36,6 +36,7 @@ final class AppModel: ObservableObject {
     private var detectorTimer: Timer?
     private var healthTimer: Timer?
     private var permissionRefreshTimer: Timer?
+    private var retentionTimer: Timer?
     private var applicationActivationObserver: NSObjectProtocol?
     private var workspaceActivationObserver: NSObjectProtocol?
     private var permissionRelaunchTask: Task<Void, Never>?
@@ -51,6 +52,7 @@ final class AppModel: ObservableObject {
     private var activeMeetingTitle: String?
     private var pendingCaptureFolderURL: URL?
     private var activeRecordingWasTriggeredAutomatically = false
+    private var automaticRecordingNotBefore = Date.distantPast
     private var didAuditSavedVideos = false
     private var lastReportedMeetingState: MeetingState?
     private var transcriptionTasks: [UUID: Task<Void, Never>] = [:]
@@ -86,6 +88,9 @@ final class AppModel: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        automaticRecordingNotBefore = Date().addingTimeInterval(
+            MeetingLifecyclePolicy.launchWarmup
+        )
         refreshPermissions()
         finishPermissionSetupIfReady()
         observePermissionChanges()
@@ -103,6 +108,10 @@ final class AppModel: ObservableObject {
         }
         permissionRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshPermissions() }
+        }
+        cleanupExpiredRecordings()
+        retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.cleanupExpiredRecordings() }
         }
         if settings.consentAcknowledged {
             settings.applyLoginItemPreference()
@@ -405,6 +414,7 @@ final class AppModel: ObservableObject {
                settings.consentAcknowledged,
                capturePermissionsReady,
                !suppressAutomaticRecordingUntilMeetingEnds,
+               Date() >= automaticRecordingNotBefore,
                MeetingLifecyclePolicy.shouldStart(after: confirmedMeetingChecks),
                canStartRecording {
                 AppDiagnostics.shared.record("Automatic recording requested")
@@ -588,6 +598,8 @@ final class AppModel: ObservableObject {
         captureState = .stopping
         let errors = await captureController.stop()
         let endedAt = Date()
+        let recordingWasAutomatic = activeRecordingWasTriggeredAutomatically
+        let recordedDuration = endedAt.timeIntervalSince(capture.startedAt)
         let videoValidation = await MeetingVideoValidator.validate(
             url: capture.videoURL,
             expectedDuration: endedAt.timeIntervalSince(capture.startedAt)
@@ -653,6 +665,17 @@ final class AppModel: ObservableObject {
         activeCapture = nil
         activeMeetingTitle = nil
         activeRecordingWasTriggeredAutomatically = false
+        if recordingWasAutomatic {
+            let delay = MeetingLifecyclePolicy.automaticRestartDelay(
+                afterRecordingDuration: recordedDuration
+            )
+            automaticRecordingNotBefore = endedAt.addingTimeInterval(delay)
+            confirmedMeetingChecks = 0
+            lastDetectedMeetingIdentity = nil
+            AppDiagnostics.shared.record(
+                "Automatic restart delayed by \(Int(delay)) seconds after a \(Int(recordedDuration))-second recording"
+            )
+        }
         do { try library.save(meeting) }
         catch { statusMessage = "The recording was saved, but MeetMemento couldn’t add it to your library: \(error.localizedDescription)" }
         selectedMeetingID = meeting.id
@@ -1135,6 +1158,18 @@ final class AppModel: ObservableObject {
         AppDiagnostics.shared.record(
             "Heartbeat; meeting=\(meetingState.label); provider=\(detectedMeetingTarget?.displayName ?? "none"); capture=\(captureState.label); automatic=\(settings.autoRecord); suppressed=\(suppressAutomaticRecordingUntilMeetingEnds); screen=\(permissions.screenRecording)"
         )
+    }
+
+    private func cleanupExpiredRecordings() {
+        let result = library.deleteExpiredRecordings()
+        if let selectedMeetingID, result.deletedIDs.contains(selectedMeetingID) {
+            self.selectedMeetingID = nil
+        }
+        if !result.deletedIDs.isEmpty || !result.failures.isEmpty {
+            AppDiagnostics.shared.record(
+                "Retention cleanup deleted \(result.deletedIDs.count) recordings older than 90 days; failures=\(result.failures.count)"
+            )
+        }
     }
 
     private func isScreenPermissionError(_ error: Error) -> Bool {

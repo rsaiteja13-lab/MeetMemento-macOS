@@ -29,8 +29,19 @@ enum CaptureStartupRecoveryPolicy {
 }
 
 enum MeetingLifecyclePolicy {
-    /// A transient helper/window must survive two polls before it can start a recording.
-    static let startConfirmationChecks = 2
+    /// A transient helper/window must survive eight one-second polls before it
+    /// can start a recording. Zoom utility windows can briefly appear for one
+    /// or two polls even when no call is active.
+    static let startConfirmationChecks = 8
+    /// Opening or restoring MeetMemento must not immediately turn a stale
+    /// meeting-app window into a recording.
+    static let launchWarmup: TimeInterval = 15
+    /// A very short automatic recording is usually a false detector pulse. A
+    /// cooldown prevents that pulse from creating a library full of 20-second
+    /// recordings while still allowing a real call to be detected later.
+    static let shortAutomaticRecordingThreshold: TimeInterval = 45
+    static let shortAutomaticRecordingCooldown: TimeInterval = 2 * 60
+    static let normalAutomaticRecordingCooldown: TimeInterval = 15
     /// Window replacements, system wake, full-screen changes, and minimized calls can
     /// temporarily remove a meeting window from the window list. Twenty one-second
     /// polls are deliberately conservative: saving a few seconds late is safer than
@@ -49,6 +60,20 @@ enum MeetingLifecyclePolicy {
 
     static func hasConfirmedMeetingEnded(after consecutiveMissingChecks: Int) -> Bool {
         consecutiveMissingChecks >= endedConfirmationChecks
+    }
+
+    static func automaticRestartDelay(afterRecordingDuration duration: TimeInterval) -> TimeInterval {
+        duration < shortAutomaticRecordingThreshold
+            ? shortAutomaticRecordingCooldown
+            : normalAutomaticRecordingCooldown
+    }
+}
+
+enum MeetingRetentionPolicy {
+    static let retentionInterval: TimeInterval = 90 * 24 * 60 * 60
+
+    static func shouldDelete(endedAt: Date, now: Date = Date()) -> Bool {
+        endedAt < now.addingTimeInterval(-retentionInterval)
     }
 }
 
