@@ -53,6 +53,15 @@ enum MeetingAudioValidator {
                 return failed("The meeting audio file contains no readable samples.", duration: seconds)
             }
 
+            // A valid PCM container can still contain only zero-valued samples.
+            // This has occurred when ScreenCaptureKit continued delivering audio
+            // callbacks after an output-device transition, leaving a full-length
+            // but silent file. Sample windows across the entire meeting so the
+            // silent track is never preferred over an audible microphone track.
+            guard try containsAudibleSamples(in: audioFile) else {
+                return failed("The meeting audio track contains only silence.", duration: seconds)
+            }
+
             let allowedDifference = max(15, min(60, expectedDuration * 0.08))
             let substantiallyShort = expectedDuration >= 30 && seconds + allowedDifference < expectedDuration
             return MeetingAudioValidation(
@@ -73,5 +82,69 @@ enum MeetingAudioValidator {
             duration: max(0, duration.isFinite ? duration : 0),
             warning: warning
         )
+    }
+
+    private static func containsAudibleSamples(in audioFile: AVAudioFile) throws -> Bool {
+        let format = audioFile.processingFormat
+        let framesPerWindow = AVAudioFrameCount(min(
+            Double(audioFile.length),
+            max(4_096, format.sampleRate * 0.125)
+        ))
+        guard framesPerWindow > 0,
+              let buffer = AVAudioPCMBuffer(
+                pcmFormat: format,
+                frameCapacity: framesPerWindow
+              ) else { return false }
+
+        let maximumWindows = 24
+        let lastStart = max(0, audioFile.length - AVAudioFramePosition(framesPerWindow))
+        for index in 0..<maximumWindows {
+            let fraction = maximumWindows == 1
+                ? 0
+                : Double(index) / Double(maximumWindows - 1)
+            audioFile.framePosition = AVAudioFramePosition(Double(lastStart) * fraction)
+            buffer.frameLength = 0
+            try audioFile.read(into: buffer, frameCount: framesPerWindow)
+            if containsAudibleSamples(in: buffer) { return true }
+        }
+        return false
+    }
+
+    private static func containsAudibleSamples(in buffer: AVAudioPCMBuffer) -> Bool {
+        let frames = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        guard frames > 0, channels > 0 else { return false }
+        let samplesPerChannel = buffer.format.isInterleaved ? frames * channels : frames
+        let threshold = 0.000_01
+
+        switch buffer.format.commonFormat {
+        case .pcmFormatFloat32:
+            guard let data = buffer.floatChannelData else { return false }
+            let channelCount = buffer.format.isInterleaved ? 1 : channels
+            for channel in 0..<channelCount {
+                for sample in 0..<samplesPerChannel where abs(Double(data[channel][sample])) > threshold {
+                    return true
+                }
+            }
+        case .pcmFormatInt16:
+            guard let data = buffer.int16ChannelData else { return false }
+            let channelCount = buffer.format.isInterleaved ? 1 : channels
+            for channel in 0..<channelCount {
+                for sample in 0..<samplesPerChannel where abs(Int(data[channel][sample])) > 1 {
+                    return true
+                }
+            }
+        case .pcmFormatInt32:
+            guard let data = buffer.int32ChannelData else { return false }
+            let channelCount = buffer.format.isInterleaved ? 1 : channels
+            for channel in 0..<channelCount {
+                for sample in 0..<samplesPerChannel where abs(Int64(data[channel][sample])) > 1_000 {
+                    return true
+                }
+            }
+        default:
+            return false
+        }
+        return false
     }
 }

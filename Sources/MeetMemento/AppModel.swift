@@ -8,7 +8,6 @@ import UserNotifications
 enum PermissionSetupPhase: Equatable {
     case ready
     case microphone
-    case speechRecognition
     case calendar
     case screenRecording
     case needsSystemSettings
@@ -28,7 +27,6 @@ final class AppModel: ObservableObject {
 
     let settings = AppSettings()
     let library = MeetingLibrary()
-    let transcriber = SpeechTranscriber()
     private let calendarMatcher = CalendarEventMatcher()
 
     private let detector = MeetingDetector()
@@ -55,10 +53,9 @@ final class AppModel: ObservableObject {
     private var automaticRecordingNotBefore = Date.distantPast
     private var didAuditSavedVideos = false
     private var lastReportedMeetingState: MeetingState?
-    private var transcriptionTasks: [UUID: Task<Void, Never>] = [:]
 
     var canStartRecording: Bool {
-        activeCapture == nil && captureState != .starting && captureState != .stopping && captureState != .transcribing
+        activeCapture == nil && captureState != .starting && captureState != .stopping
     }
 
     var capturePermissionsReady: Bool {
@@ -80,7 +77,6 @@ final class AppModel: ObservableObject {
                 ? "Fix Screen Access"
                 : "Open Screen Settings"
         case .microphone: return "Allow Microphone"
-        case .speechRecognition: return "Allow Transcription"
         case nil: return "Access Confirmed"
         }
     }
@@ -95,7 +91,7 @@ final class AppModel: ObservableObject {
         finishPermissionSetupIfReady()
         observePermissionChanges()
         AppDiagnostics.shared.record(
-            "App started from \(Bundle.main.bundleURL.path); automatic=\(settings.autoRecord); screen=\(permissions.screenRecording); microphone=\(permissions.microphone); speech=\(permissions.speechRecognition)"
+            "App started from \(Bundle.main.bundleURL.path); automatic=\(settings.autoRecord); screen=\(permissions.screenRecording); microphone=\(permissions.microphone)"
         )
         refreshMeetingState()
         // Poll every second, then require stable evidence before starting or
@@ -120,8 +116,8 @@ final class AppModel: ObservableObject {
             didAuditSavedVideos = true
             Task {
                 await recoverInterruptedRecordings()
-                await auditSavedVideos()
                 await auditSavedAudio()
+                await auditSavedVideos()
             }
         }
     }
@@ -137,9 +133,6 @@ final class AppModel: ObservableObject {
         if settings.includeMicrophone {
             permissions.microphone = await Permissions.requestMicrophone()
         }
-
-        permissionSetupPhase = .speechRecognition
-        permissions.speechRecognition = await Permissions.requestSpeechRecognition()
 
         permissionSetupPhase = .calendar
         permissions.calendar = await Permissions.requestCalendar()
@@ -192,8 +185,6 @@ final class AppModel: ObservableObject {
             requestScreenRecordingAccess()
         case .microphone:
             await requestMicrophoneAccess()
-        case .speechRecognition:
-            await requestSpeechAccess()
         case nil:
             finishPermissionSetupIfReady()
         }
@@ -208,9 +199,6 @@ final class AppModel: ObservableObject {
         }
         if settings.includeMicrophone && !permissions.microphone {
             return "Allow MeetMemento to use the microphone, then return here."
-        }
-        if !permissions.speechRecognition {
-            return "Allow MeetMemento under Speech Recognition, then return here."
         }
         return "MeetMemento is ready."
     }
@@ -272,21 +260,11 @@ final class AppModel: ObservableObject {
         refreshPermissions()
     }
 
-    func requestSpeechAccess() async {
-        let granted = await Permissions.requestSpeechRecognition()
-        permissions.speechRecognition = granted
-        if !granted {
-            statusMessage = "Allow Speech Recognition to create transcripts."
-            Permissions.openPrivacySettings(.speechRecognition)
-        }
-        refreshPermissions()
-    }
-
     func requestCalendarAccess() async {
         let granted = await Permissions.requestCalendar()
         permissions.calendar = granted
         if !granted {
-            statusMessage = "Calendar access is optional. Without it, MeetMemento creates meeting names from the transcript."
+            statusMessage = "Calendar access is optional. Without it, recordings use the meeting app name and start time."
             Permissions.openPrivacySettings(.calendar)
         }
     }
@@ -299,7 +277,7 @@ final class AppModel: ObservableObject {
         if currentPermissions != permissions {
             permissions = currentPermissions
             AppDiagnostics.shared.record(
-                "Permissions refreshed; screen=\(permissions.screenRecording); microphone=\(permissions.microphone); speech=\(permissions.speechRecognition)"
+                "Permissions refreshed; screen=\(permissions.screenRecording); microphone=\(permissions.microphone)"
             )
         }
         if permissions.screenRecording {
@@ -670,7 +648,7 @@ final class AppModel: ObservableObject {
             combinedAudioFile: combinedAudioFile,
             transcriptFile: nil,
             transcript: nil,
-            transcriptionStatus: permissions.speechRecognition ? .pending : .permissionRequired,
+            transcriptionStatus: .disabled,
             errorMessage: saveErrors.isEmpty ? nil : saveErrors.joined(separator: "\n")
         )
 
@@ -701,38 +679,11 @@ final class AppModel: ObservableObject {
             title: "Meeting recording saved",
             body: readyItems.isEmpty
                 ? "Some recording files need attention. Open MeetMemento for details."
-                : permissions.speechRecognition
-                    ? "Your \(readyItems.joined(separator: ", ")) \(readyItems.count == 1 ? "is" : "are") ready. The transcript is being created in the background."
-                    : "Your \(readyItems.joined(separator: ", ")) \(readyItems.count == 1 ? "is" : "are") ready."
+                : "Your \(readyItems.joined(separator: ", ")) \(readyItems.count == 1 ? "is" : "are") ready."
         )
         AppDiagnostics.shared.record(
-            "Recording saved; video=\(meeting.videoFile != nil); audio=\(meeting.combinedAudioFile != nil); transcriptPending=\(permissions.speechRecognition); warnings=\(saveErrors.count)"
+            "Recording saved; video=\(meeting.videoFile != nil); audio=\(meeting.combinedAudioFile != nil); warnings=\(saveErrors.count)"
         )
-        if permissions.speechRecognition {
-            queueTranscription(for: meeting, notifyWhenComplete: true)
-        }
-    }
-
-    func retryTranscription(for meeting: MeetingRecord) async {
-        refreshPermissions()
-        guard permissions.speechRecognition else {
-            statusMessage = "Allow Speech Recognition to create a transcript."
-            return
-        }
-        guard transcriptionTasks[meeting.id] == nil else {
-            statusMessage = "The transcript is already being created."
-            return
-        }
-        statusMessage = "Creating the transcript in the background…"
-        queueTranscription(for: meeting, notifyWhenComplete: true)
-    }
-
-    func requestSpeechAndRetry(for meeting: MeetingRecord) async {
-        if !permissions.speechRecognition {
-            await requestSpeechAccess()
-        }
-        guard permissions.speechRecognition else { return }
-        await retryTranscription(for: meeting)
     }
 
     func download(_ kind: MeetingExportKind, for meeting: MeetingRecord) {
@@ -846,7 +797,7 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.title = "Export All Meeting Files"
         panel.prompt = "Export Here"
-        panel.message = "Choose a folder for the audio, video, transcript, and recording details."
+        panel.message = "Choose a folder for the audio, video, and recording details."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -868,101 +819,6 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-    }
-
-    func copyText(_ text: String, label: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        statusMessage = "\(label) copied."
-    }
-
-    private func transcribe(_ original: MeetingRecord) async -> MeetingRecord {
-        var meeting = original
-        let recordingErrors = meeting.errorMessage.map { [$0] } ?? []
-        meeting.transcriptionStatus = .processing
-        try? library.save(meeting)
-
-        let folder = library.folder(for: meeting)
-        var segments: [TranscriptSegment] = []
-        var failures: [String] = []
-        var usedSeparateSourceTracks = false
-
-        // Transcribe the source tracks separately. A pre-mixed system+microphone
-        // file can contain speaker bleed twice, which creates both audible echo
-        // and duplicated transcript phrases.
-        if let file = meeting.systemAudioFile {
-            usedSeparateSourceTracks = true
-            do {
-                segments += try await transcribeTrack(
-                    fileURL: folder.appendingPathComponent(file),
-                    source: "Meeting"
-                )
-            } catch { failures.append("Meeting audio: \(error.localizedDescription)") }
-        }
-        if let file = meeting.microphoneFile {
-            usedSeparateSourceTracks = true
-            do {
-                segments += try await transcribeTrack(
-                    fileURL: folder.appendingPathComponent(file),
-                    source: "You"
-                )
-            } catch { failures.append("Microphone: \(error.localizedDescription)") }
-        }
-        if !usedSeparateSourceTracks, let file = meeting.combinedAudioFile {
-            do {
-                segments += try await transcribeTrack(
-                    fileURL: folder.appendingPathComponent(file),
-                    source: "Meeting"
-                )
-            } catch { failures.append("Meeting audio: \(error.localizedDescription)") }
-        }
-
-        if segments.isEmpty {
-            meeting.transcriptionStatus = .failed
-            meeting.errorMessage = (recordingErrors + failures).joined(separator: "\n")
-        } else {
-            meeting.transcript = TranscriptFormatter.format(segments)
-            meeting.transcriptFile = "transcript.txt"
-            if isGenericMeetingTitle(meeting.title),
-               let discussionTitle = MeetingNamer.title(from: meeting.transcript ?? "") {
-                meeting.title = discussionTitle
-            }
-            meeting.transcriptionStatus = .complete
-            let allErrors = recordingErrors + failures
-            meeting.errorMessage = allErrors.isEmpty ? nil : allErrors.joined(separator: "\n")
-        }
-        do { try library.save(meeting) }
-        catch { statusMessage = "The transcript was created but couldn’t be saved: \(error.localizedDescription)" }
-        return meeting
-    }
-
-    private func queueTranscription(for meeting: MeetingRecord, notifyWhenComplete: Bool) {
-        guard transcriptionTasks[meeting.id] == nil else { return }
-        let meetingID = meeting.id
-        transcriptionTasks[meetingID] = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let completedMeeting = await self.transcribe(meeting)
-            self.transcriptionTasks[meetingID] = nil
-            if completedMeeting.transcriptionStatus == .complete {
-                self.statusMessage = nil
-                self.recordTranscriptReady(completedMeeting)
-                if notifyWhenComplete {
-                    self.notify(
-                        title: "Transcript ready",
-                        body: "The transcript for \(completedMeeting.title) is ready."
-                    )
-                }
-            } else {
-                self.statusMessage = "The recording was saved, but the transcript could not be completed. You can retry it later."
-                AppDiagnostics.shared.record(
-                    "Transcript failed for \(meetingID.uuidString); recording remains available"
-                )
-            }
-        }
-    }
-
-    private func recordTranscriptReady(_ meeting: MeetingRecord) {
-        AppDiagnostics.shared.record("Transcript ready for \(meeting.id.uuidString)")
     }
 
     private func auditSavedVideos() async {
@@ -1008,10 +864,13 @@ final class AppModel: ObservableObject {
                 systemPlayable = validation.isPlayable
                 if !validation.isPlayable {
                     // Preserve the raw file in the recording folder for future
-                    // recovery, but do not keep selecting an undecodable track.
+                    // recovery, but do not keep selecting an undecodable or
+                    // completely silent track.
                     meeting.systemAudioFile = nil
                     changed = true
-                    let warning = "The original meeting-audio track can’t be decoded on this Mac. MeetMemento will use another playable track when one is available."
+                    let reason = validation.warning
+                        ?? "The original meeting-audio track can’t be decoded on this Mac."
+                    let warning = "\(reason) MeetMemento will use another audible track when one is available."
                     if meeting.errorMessage?.contains(warning) != true {
                         meeting.errorMessage = [meeting.errorMessage, warning]
                             .compactMap { $0 }
@@ -1125,7 +984,6 @@ final class AppModel: ObservableObject {
                 warnings.append("Meeting system audio was not finalized, but your microphone audio is available.")
             }
 
-            let hasTranscribableAudio = systemAudioExists || microphoneExists || combinedAudioExists
             let preferredAudioFile = systemAudioExists
                 ? systemAudioURL.lastPathComponent
                 : (combinedAudioExists
@@ -1143,9 +1001,7 @@ final class AppModel: ObservableObject {
                 combinedAudioFile: preferredAudioFile,
                 transcriptFile: nil,
                 transcript: nil,
-                transcriptionStatus: hasTranscribableAudio
-                    ? (permissions.speechRecognition ? .pending : .permissionRequired)
-                    : .failed,
+                transcriptionStatus: .disabled,
                 errorMessage: warnings.joined(separator: "\n")
             )
             do {
@@ -1159,11 +1015,8 @@ final class AppModel: ObservableObject {
         if let latest = recoveredMeetings.max(by: { $0.startedAt < $1.startedAt }) {
             selectedMeetingID = latest.id
             statusMessage = recoveredMeetings.count == 1
-                ? "An interrupted recording was recovered. Its available audio is ready, and you can retry transcription."
+                ? "An interrupted recording was recovered. Its available audio and video are ready."
                 : "\(recoveredMeetings.count) interrupted recordings were recovered."
-        }
-        for meeting in recoveredMeetings where meeting.transcriptionStatus == .pending {
-            queueTranscription(for: meeting, notifyWhenComplete: true)
         }
     }
 
@@ -1189,42 +1042,6 @@ final class AppModel: ObservableObject {
         guard let duration = try? await asset.load(.duration), duration.isNumeric else { return 0 }
         let seconds = duration.seconds
         return seconds.isFinite && seconds > 0 ? seconds : 0
-    }
-
-    private func transcribeTrack(fileURL: URL, source: String) async throws -> [TranscriptSegment] {
-        let chunks = try await AudioChunker.makeChunks(from: fileURL)
-        defer { AudioChunker.removeTemporaryChunks(chunks) }
-        var combined: [TranscriptSegment] = []
-        var firstMeaningfulError: Error?
-        var consecutiveTimeouts = 0
-
-        for chunk in chunks {
-            do {
-                let chunkSegments = try await transcriber.transcribe(fileURL: chunk.url, source: source)
-                combined += chunkSegments.map {
-                    TranscriptSegment(
-                        source: $0.source,
-                        timestamp: $0.timestamp + chunk.offset,
-                        duration: $0.duration,
-                        text: $0.text
-                    )
-                }
-                consecutiveTimeouts = 0
-            } catch TranscriptionError.noSpeech {
-                continue
-            } catch TranscriptionError.timedOut {
-                if firstMeaningfulError == nil { firstMeaningfulError = TranscriptionError.timedOut }
-                consecutiveTimeouts += 1
-                if consecutiveTimeouts >= 2 { break }
-            } catch {
-                if firstMeaningfulError == nil { firstMeaningfulError = error }
-            }
-        }
-
-        if combined.isEmpty {
-            throw firstMeaningfulError ?? TranscriptionError.noSpeech
-        }
-        return combined
     }
 
     private func notify(title: String, body: String) {
@@ -1284,13 +1101,6 @@ final class AppModel: ObservableObject {
         }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? target.defaultMeetingTitle : String(cleaned.prefix(120))
-    }
-
-    private func isGenericMeetingTitle(_ value: String) -> Bool {
-        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized == "meeting"
-            || normalized == "recovered meeting"
-            || MeetingProvider.allCases.contains { normalized == "\($0.displayName.lowercased()) meeting" }
     }
 
     private func safeFileName(_ value: String) -> String {

@@ -68,6 +68,7 @@ enum MeetMementoKeeper {
 
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
+        configuration.arguments = ["--background"]
         NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, error in
             if let error {
                 record("Background guardian could not relaunch the app: \(error.localizedDescription)")

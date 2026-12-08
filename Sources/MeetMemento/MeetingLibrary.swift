@@ -75,8 +75,6 @@ final class MeetingLibrary: ObservableObject {
             fileName = meeting.systemAudioFile ?? meeting.combinedAudioFile ?? meeting.microphoneFile
         case .video:
             fileName = meeting.videoFile
-        case .transcript:
-            fileName = meeting.transcriptFile
         }
         guard let fileName else { return nil }
         let url = folder(for: meeting).appendingPathComponent(fileName)

@@ -21,7 +21,6 @@ let package = Package(
                 .linkedFramework("EventKit"),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ServiceManagement"),
-                .linkedFramework("Speech"),
                 .linkedFramework("UserNotifications")
             ]
         )

@@ -279,9 +279,10 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         // (`fmt?`). CAF is large but durable, streamable, and independently
         // readable even after long meetings or output-device changes.
         let writer = try AVAssetWriter(outputURL: audioOutputURL, fileType: .caf)
+        let outputSettings = Self.audioSettings(matching: sampleBuffer)
         let input = AVAssetWriterInput(
             mediaType: .audio,
-            outputSettings: Self.audioSettings,
+            outputSettings: outputSettings,
             sourceFormatHint: CMSampleBufferGetFormatDescription(sampleBuffer)
         )
         input.expectsMediaDataInRealTime = true
@@ -289,6 +290,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         writer.add(input)
         audioWriter = writer
         audioWriterInput = input
+        log("System audio writer matched the ScreenCaptureKit PCM source format")
     }
 
     private func prepareMovieWriter(for display: SCDisplay) throws {
@@ -444,15 +446,40 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         }
     }
 
-    private static let audioSettings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: 48_000,
-        AVNumberOfChannelsKey: 2,
-        AVLinearPCMBitDepthKey: 16,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false
-    ]
+    private static func audioSettings(matching sampleBuffer: CMSampleBuffer) -> [String: Any] {
+        guard let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let basicDescription = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+              basicDescription.mFormatID == kAudioFormatLinearPCM,
+              basicDescription.mSampleRate > 0,
+              basicDescription.mChannelsPerFrame > 0,
+              basicDescription.mBitsPerChannel > 0 else {
+            return [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: true
+            ]
+        }
+
+        let flags = basicDescription.mFormatFlags
+        return [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: basicDescription.mSampleRate,
+            AVNumberOfChannelsKey: Int(basicDescription.mChannelsPerFrame),
+            AVLinearPCMBitDepthKey: Int(basicDescription.mBitsPerChannel),
+            AVLinearPCMIsFloatKey: flags & kAudioFormatFlagIsFloat != 0,
+            AVLinearPCMIsBigEndianKey: flags & kAudioFormatFlagIsBigEndian != 0,
+            // AVAssetWriter's CAF output rejects non-interleaved PCM. Keep the
+            // source sample rate, channel count, bit depth, and Float32 values,
+            // but let AVFoundation perform only the planar-to-interleaved step.
+            // Avoiding the previous Float32-to-Int16 conversion prevents a
+            // full-length file of zero samples on macOS 27.
+            AVLinearPCMIsNonInterleaved: false
+        ]
+    }
 
     private static func isCompleteVideoFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)

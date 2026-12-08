@@ -99,7 +99,7 @@ struct MenuBarView: View {
     }
 
     private var statusDetail: String {
-        if model.captureState == .recording { return "Saving video, audio, and transcript." }
+        if model.captureState == .recording { return "Saving meeting video and audio." }
         if !model.permissions.screenRecording {
             return "Finish setup to start recording."
         }

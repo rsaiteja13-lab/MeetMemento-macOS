@@ -3,7 +3,6 @@ import AppKit
 import CoreGraphics
 import EventKit
 import Foundation
-import Speech
 import UserNotifications
 
 enum Permissions {
@@ -11,7 +10,6 @@ enum Permissions {
         PermissionSnapshot(
             screenRecording: CGPreflightScreenCaptureAccess(),
             microphone: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-            speechRecognition: SFSpeechRecognizer.authorizationStatus() == .authorized,
             calendar: calendarAccessGranted
         )
     }
@@ -30,19 +28,6 @@ enum Permissions {
         default:
             return false
         }
-    }
-
-    static func requestSpeechRecognition() async -> Bool {
-        if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
-        return await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { status in
-                continuation.resume(returning: status == .authorized)
-            }
-        }
-    }
-
-    static var speechRecognitionStatus: SFSpeechRecognizerAuthorizationStatus {
-        SFSpeechRecognizer.authorizationStatus()
     }
 
     static var calendarAccessGranted: Bool {
@@ -78,7 +63,6 @@ enum Permissions {
     enum PrivacyPane: String {
         case screenCapture = "ScreenCapture"
         case microphone = "Microphone"
-        case speechRecognition = "SpeechRecognition"
         case calendar = "Calendars"
     }
 }

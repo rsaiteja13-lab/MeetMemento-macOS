@@ -65,7 +65,6 @@ for architecture in $ARCHITECTURES; do
         -framework EventKit \
         -framework ScreenCaptureKit \
         -framework ServiceManagement \
-        -framework Speech \
         -framework SwiftUI \
         -framework UserNotifications
     binary_paths+=("$binary_dir/MeetMemento")

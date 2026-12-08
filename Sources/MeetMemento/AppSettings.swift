@@ -141,12 +141,11 @@ final class AppSettings: ObservableObject {
                 )
                 let registrationChanged = registeredPath != currentPath
                     || registeredGuardianVersion != currentVersion
-                if SMAppService.mainApp.status == .enabled,
-                   registrationChanged {
+                // Older builds registered the visible app and the background
+                // guardian separately. Keep only the guardian so login cannot
+                // create duplicate launches or unexpectedly open the library.
+                if SMAppService.mainApp.status == .enabled {
                     try SMAppService.mainApp.unregister()
-                }
-                if SMAppService.mainApp.status == .notRegistered {
-                    try SMAppService.mainApp.register()
                 }
                 try BackgroundGuardianManager.install(
                     for: Bundle.main.bundleURL,
@@ -154,11 +153,6 @@ final class AppSettings: ObservableObject {
                 )
                 defaults.set(currentPath, forKey: Key.loginItemRegistrationPath)
                 defaults.set(currentVersion, forKey: Key.guardianRegistrationVersion)
-                if SMAppService.mainApp.status == .requiresApproval {
-                    loginItemError = "Allow MeetMemento under General → Login Items so automatic recording can stay available."
-                    AppDiagnostics.shared.record("Background launch is waiting for approval in Login Items")
-                    return
-                }
             } else {
                 if SMAppService.mainApp.status == .enabled {
                     try SMAppService.mainApp.unregister()

@@ -15,7 +15,7 @@ struct OnboardingView: View {
             VStack(spacing: 9) {
                 Text("Welcome to MeetMemento")
                     .font(.largeTitle.bold())
-                Text("Automatically save meeting video, full audio, and a searchable transcript from Zoom, Google Meet, Teams, Webex, and other calling apps.")
+                Text("Automatically save meeting video and full audio from Zoom, Google Meet, Teams, Webex, and other calling apps.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -24,7 +24,6 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 PermissionExplanation(icon: "rectangle.inset.filled.and.person.filled", title: "Meeting video and audio", detail: "Captures the active meeting window and system audio whether you use speakers, AirPods, or another headset.")
                 PermissionExplanation(icon: "mic.fill", title: "Your voice", detail: "Includes your side of the conversation and follows the microphone you’re currently using.")
-                PermissionExplanation(icon: "text.quote", title: "Searchable transcript", detail: "Turns the saved audio into a transcript. Your recording stays on this Mac.")
             }
             .frame(maxWidth: 560)
 
@@ -57,7 +56,6 @@ struct OnboardingView: View {
     private var setupButtonTitle: String {
         switch model.permissionSetupPhase {
         case .microphone: return "Requesting microphone…"
-        case .speechRecognition: return "Requesting transcript access…"
         case .calendar: return "Requesting calendar…"
         case .screenRecording: return "Requesting screen access…"
         case .needsSystemSettings: return "Finish in System Settings…"

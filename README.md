@@ -1,6 +1,6 @@
 # MeetMemento for macOS
 
-MeetMemento for macOS detects calls in Zoom, Google Meet, Microsoft Teams, Webex, Slack Huddles, and other meeting apps. It preserves the meeting window, system audio, your microphone, and a timestamped transcript locally.
+MeetMemento for macOS detects calls in Zoom, Google Meet, Microsoft Teams, Webex, Slack Huddles, and other meeting apps. It preserves the meeting window, system audio, and your microphone locally.
 
 Looking for the Windows app? Use the separate [MeetMemento for Windows](https://github.com/rsaiteja13-lab/MeetMemento-Windows) repository.
 
@@ -36,13 +36,12 @@ The build script creates a universal app for both Apple silicon and Intel Macs. 
 - Records the detected meeting window with an isolated H.264 writer, a monotonic meeting timeline, periodic still-frame keepalives, and automatic ScreenCaptureKit recovery so static or long meetings keep their full duration.
 - Captures system audio independently of the selected meeting app, before macOS sends it to speakers, AirPods, Bluetooth headsets, docks, or another output.
 - Captures the current default microphone as a second track, converts every input to one stable recording format, and reconnects when the input device changes.
-- Breaks long recordings into short transcription jobs and merges them into one timestamped transcript.
-- Combines meeting output and your microphone into one full-meeting audio file when both are available.
-- Lets each meeting download its video, full audio, and transcript to a chosen folder.
+- Keeps clean meeting output and your microphone as separate audio files so playback does not echo and either source remains recoverable.
+- Lets each meeting download its video and available audio to a chosen folder.
 - Groups recordings by month and day, supports one-click or multi-select deletion, and links to macOS Trash for recovery.
-- Uses a matching macOS Calendar event—including Outlook calendars connected to Calendar—as the meeting title when available, with transcript-based naming as a fallback.
-- Stores `meeting-screen.mp4`, a durable PCM `meeting-audio.caf`, `my-microphone.caf`, `transcript.txt`, and `metadata.json` together under `~/Library/Application Support/MeetMemento/Recordings` as applicable. Existing `meeting-audio.m4a`, `full-meeting-audio.m4a`, and `zoom-screen.mp4` recordings remain recoverable. Completed audio is reopened through the decoder before MeetMemento marks it playable; when a legacy system-audio track cannot be decoded, the library automatically falls back to the separate microphone track without deleting the original file.
-- Lives in the menu bar, launches silently at login, and uses a macOS-managed background guardian to restore the recorder if the visible app is quit. Opening the library or playing a saved recording never starts a recording by itself: MeetMemento excludes its own windows, accepts provider-specific meeting titles only from that provider or a supported browser, has a launch warm-up, requires eight consecutive stable meeting checks, filters Zoom utility windows, and cools down after an unusually short automatic session. Capture startup also has an in-app watchdog plus an independent guardian fallback, and interrupted microphone audio is recovered instead of discarded. Turning off automatic recording remains the intentional way to pause capture. Its Dock icon appears while a MeetMemento window is open and hides again when all windows close.
+- Uses a matching macOS Calendar event—including Outlook calendars connected to Calendar—as the meeting title when available.
+- Stores `meeting-screen.mp4`, a durable PCM `meeting-audio.caf`, `my-microphone.caf`, and `metadata.json` together under `~/Library/Application Support/MeetMemento/Recordings` as applicable. Existing `meeting-audio.m4a`, `full-meeting-audio.m4a`, `transcript.txt`, and `zoom-screen.mp4` files remain recoverable and are never deleted during upgrades. Completed audio is reopened through the decoder before MeetMemento marks it playable; when a legacy system-audio track cannot be decoded, the library automatically falls back to the separate microphone track without deleting the original file.
+- Lives in the menu bar, keeps a normal Dock identity, launches silently at login, and uses a macOS-managed background guardian to restore the recorder if the visible app is quit. Opening the library or playing a saved recording never starts a recording by itself: MeetMemento excludes its own windows, accepts provider-specific meeting titles only from that provider or a supported browser, has a launch warm-up, requires eight consecutive stable meeting checks, filters Zoom utility windows, and cools down after an unusually short automatic session. Capture startup also has an in-app watchdog plus an independent guardian fallback, and interrupted microphone audio is recovered instead of discarded. Turning off automatic recording remains the intentional way to pause capture.
 - Permanently deletes completed recording folders after they become more than 90 days old, checking at launch and every six hours while the app remains running.
 - Keeps a small rotating local diagnostics log so a missed detection or capture failure can be identified without touching meeting content.
 - Supports Apple silicon and Intel Macs running macOS 13 or later.
@@ -51,9 +50,9 @@ The build script creates a universal app for both Apple silicon and Intel Macs. 
 
 Run the lightweight logic checks with `./Scripts/check.sh`, or build the complete app with `./Scripts/build-app.sh`.
 
-Installable updates must use the same persistent signing certificate. This stable identity is what lets macOS carry Screen Recording, System Audio, Microphone, and Speech Recognition approvals across MeetMemento updates. The build script automatically uses the private `MeetMemento Local Code Signing` identity when it is present, and otherwise refuses an ad-hoc build by default. An ad-hoc signature changes on every rebuild and can leave a stale MeetMemento row visible in System Settings that does not authorize the new executable.
+Installable updates must use the same persistent signing certificate. This stable identity is what lets macOS carry Screen Recording, System Audio, and Microphone approvals across MeetMemento updates. The build script automatically uses the private `MeetMemento Local Code Signing` identity when it is present, and otherwise refuses an ad-hoc build by default. An ad-hoc signature changes on every rebuild and can leave a stale MeetMemento row visible in System Settings that does not authorize the new executable.
 
-For a disposable local compilation or CI check only, explicitly run `ALLOW_ADHOC_SIGNING=1 ./Scripts/build-app.sh`. Do not install or publish that artifact. On first launch of a properly signed build, one guided setup requests Screen Recording, Microphone, Speech Recognition, and optional Calendar access. macOS still requires the user to approve its own security sheets and may require the app to be quit and reopened after Screen Recording is first granted.
+For a disposable local compilation or CI check only, explicitly run `ALLOW_ADHOC_SIGNING=1 ./Scripts/build-app.sh`. Do not install or publish that artifact. On first launch of a properly signed build, one guided setup requests Screen Recording, Microphone, and optional Calendar access. macOS still requires the user to approve its own security sheets and may require the app to be quit and reopened after Screen Recording is first granted.
 
 ## Make a build that other people can open normally
 
@@ -71,11 +70,11 @@ The notarized universal ZIP is written to `Dist/MeetMemento-<version>.zip`.
 
 MeetMemento never hides its recording state: the menu-bar icon and main window turn red, and an automatic recording posts a notification. Recording laws and company policies differ, so onboarding requires the user to accept responsibility for notifying participants and obtaining consent.
 
-Audio and transcripts stay on the Mac. Speech recognition is requested from macOS. When the current language supports on-device recognition, MeetMemento requires that mode; otherwise macOS may use Apple's speech service, as disclosed in Settings.
+Video and audio stay on the Mac. MeetMemento does not request Speech Recognition or generate transcripts.
 
 ## Cross-platform maintenance
 
-MeetMemento's macOS and Windows editions are maintained as a pair. Every fix to shared meeting detection, recording, audio, video, transcription, recovery, export, background operation, permissions, or library behavior must be checked against both repositories. When the same problem applies to both platforms, both implementations, test suites, and releases should be updated together; platform-specific exceptions should be documented in the release notes.
+MeetMemento's macOS and Windows editions are maintained as a pair. Every fix to shared meeting detection, recording, audio, video, recovery, export, background operation, permissions, or library behavior must be checked against both repositories. When the same problem applies to both platforms, both implementations, test suites, and releases should be updated together; platform-specific exceptions should be documented in the release notes.
 
 ## Current scope
 

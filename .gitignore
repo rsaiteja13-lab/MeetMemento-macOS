@@ -1,5 +1,6 @@
 .build/
 Dist/
+/ReleaseAssets/*.app/
 /MeetMemento-Windows/
 .DS_Store
 .swiftpm/

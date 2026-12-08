@@ -94,7 +94,7 @@ struct MeetingDetailView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.title2)
                                 .foregroundStyle(.orange)
-                            Text("The meeting video wasn’t saved correctly. Any available audio and transcript are still available.")
+                            Text("The meeting video wasn’t saved correctly. Any available audio is still available.")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -131,52 +131,7 @@ struct MeetingDetailView: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                 }
 
-                Divider()
-
-                HStack {
-                    Label("Transcript", systemImage: "text.quote")
-                        .font(.headline)
-                    Spacer()
-                    if let transcript = meeting.transcript, !transcript.isEmpty {
-                        Button("Copy") { model.copyText(transcript, label: "Transcript") }
-                    }
-                    if model.library.fileURL(for: meeting, kind: .transcript) != nil {
-                        Button("Download Transcript") { model.download(.transcript, for: meeting) }
-                    }
-                }
-
-                if let transcript = meeting.transcript, !transcript.isEmpty {
-                    Text(transcript)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .font(.body)
-                        .lineSpacing(5)
-                } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "text.quote")
-                            .font(.system(size: 42))
-                            .foregroundStyle(.secondary)
-                        Text(meeting.transcriptionStatus.label)
-                            .font(.title2.bold())
-                        if let error = meeting.errorMessage {
-                            Text(error)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        } else {
-                            Text("Allow Speech Recognition to create a transcript from the saved audio.")
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        Button(model.permissions.speechRecognition ? "Try Transcript Again" : "Allow Speech Recognition") {
-                            Task { await model.requestSpeechAndRetry(for: meeting) }
-                        }
-                        .disabled(model.captureState != .idle)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                }
-
-                if let warning = meeting.errorMessage, meeting.transcript != nil {
+                if let warning = meeting.errorMessage {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -205,7 +160,7 @@ struct MeetingDetailView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("“\(meeting.title)” and its audio, video, and transcript will be moved together. You can recover it from macOS Trash.")
+            Text("“\(meeting.title)” and its audio and video will be moved together. You can recover it from macOS Trash.")
         }
     }
 }
@@ -256,11 +211,6 @@ private struct MeetingHeroHeader: View {
                     isAvailable: meeting.combinedAudioFile != nil
                         || meeting.systemAudioFile != nil
                         || meeting.microphoneFile != nil
-                )
-                MeetingMediaBadge(
-                    label: "Transcript",
-                    icon: "text.quote",
-                    isAvailable: !(meeting.transcript?.isEmpty ?? true)
                 )
             }
         }
@@ -374,48 +324,48 @@ private struct MeetingAudioPlayer: View {
 }
 
 private struct MeetingVideoPlayer: View {
-    @ViewState private var player = AVPlayer()
-    @ViewState private var state: VideoState = .checking
+    @ViewState private var player: AVPlayer
+    @ViewState private var isPreparingAudio = false
+    @ViewState private var playbackWarning: String?
     let videoURL: URL
     let audioURL: URL?
 
+    init(videoURL: URL, audioURL: URL?) {
+        self.videoURL = videoURL
+        self.audioURL = audioURL
+        _player = State(initialValue: AVPlayer(url: videoURL))
+    }
+
     var body: some View {
-        Group {
-            switch state {
-            case .checking:
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("Preparing meeting video…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.88))
-            case .playable:
-                ScrollFriendlyVideoPlayer(player: player)
-                    .background(Color.black)
-            case .failed:
-                VStack(spacing: 12) {
-                    Image(systemName: "film.stack.fill")
-                        .font(.system(size: 38))
-                        .foregroundStyle(.orange)
-                    Text("Meeting video unavailable")
-                        .font(.headline)
-                    Text("This video wasn’t saved correctly. The meeting audio and transcript may still be available.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.quaternary)
+        ZStack(alignment: .topTrailing) {
+            // Show the validated video immediately. Attaching an external audio
+            // track must never hold the whole meeting page behind a spinner.
+            ScrollFriendlyVideoPlayer(player: player)
+                .background(Color.black)
+
+            if isPreparingAudio {
+                Label("Attaching audio…", systemImage: "waveform")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(12)
+            } else if let playbackWarning {
+                Label(playbackWarning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(10)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(12)
             }
         }
         .task(id: playbackIdentity) {
             player.pause()
-            player.replaceCurrentItem(with: nil)
-            state = .checking
+            player.replaceCurrentItem(with: AVPlayerItem(url: videoURL))
+            playbackWarning = nil
+            guard let audioURL else { return }
+            isPreparingAudio = true
+            defer { isPreparingAudio = false }
             do {
                 let asset = try await MeetingMediaComposer.synchronizedAsset(
                     videoURL: videoURL,
@@ -423,18 +373,11 @@ private struct MeetingVideoPlayer: View {
                 )
                 guard !Task.isCancelled else { return }
                 player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-                state = .playable
             } catch {
-                state = .failed
+                playbackWarning = "Video is ready; use Download Audio for the separate audio track."
             }
         }
         .onDisappear { player.pause() }
-    }
-
-    private enum VideoState {
-        case checking
-        case playable
-        case failed
     }
 
     private var playbackIdentity: String {

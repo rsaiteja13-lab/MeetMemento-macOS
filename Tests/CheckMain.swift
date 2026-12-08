@@ -3,17 +3,6 @@ import Foundation
 @main
 struct MeetMementoChecks {
     static func main() {
-        let segments = [
-            TranscriptSegment(source: "You", timestamp: 4, duration: 1, text: "Good"),
-            TranscriptSegment(source: "Meeting", timestamp: 1, duration: 1, text: "Hello"),
-            TranscriptSegment(source: "You", timestamp: 5, duration: 1, text: "morning"),
-            TranscriptSegment(source: "Meeting", timestamp: 2, duration: 1, text: "team"),
-            TranscriptSegment(source: "Meeting", timestamp: 35, duration: 1, text: "Next")
-        ]
-        let expected = "[00:00] Meeting: Hello team\n\n[00:00] You: Good morning\n\n[00:30] Meeting: Next"
-        precondition(TranscriptFormatter.format(segments) == expected)
-        precondition(TranscriptFormatter.format([]) == "")
-
         let legacyMetadata = """
         {
           "endedAt":"2026-09-06T19:13:10Z",
@@ -29,10 +18,6 @@ struct MeetMementoChecks {
         decoder.dateDecodingStrategy = .iso8601
         let legacyMeeting = try! decoder.decode(MeetingRecord.self, from: Data(legacyMetadata.utf8))
         precondition(legacyMeeting.combinedAudioFile == nil)
-        let generatedTitle = MeetingNamer.title(
-            from: "[00:00] Meeting: Billing billing invoices invoices accruals adjustments."
-        )
-        precondition(generatedTitle == "Billing · Invoices · Accruals")
         precondition(ZoomSignalClassifier.isMeetingHelper(
             bundleIdentifier: "us.zoom.CptHost",
             localizedName: "CptHost"
@@ -145,8 +130,8 @@ struct MeetMementoChecks {
         precondition(noAccess.firstMissingRequiredPermission(includeMicrophone: true) == .screenRecording)
         let screenOnly = PermissionSnapshot(screenRecording: true)
         precondition(screenOnly.firstMissingRequiredPermission(includeMicrophone: true) == .microphone)
-        precondition(screenOnly.firstMissingRequiredPermission(includeMicrophone: false) == .speechRecognition)
-        let ready = PermissionSnapshot(screenRecording: true, microphone: true, speechRecognition: true)
+        precondition(screenOnly.firstMissingRequiredPermission(includeMicrophone: false) == nil)
+        let ready = PermissionSnapshot(screenRecording: true, microphone: true)
         precondition(ready.firstMissingRequiredPermission(includeMicrophone: true) == nil)
         precondition(!CaptureStartupRecoveryPolicy.shouldRecover(state: .starting, elapsed: 19.9))
         precondition(CaptureStartupRecoveryPolicy.shouldRecover(state: .starting, elapsed: 20))

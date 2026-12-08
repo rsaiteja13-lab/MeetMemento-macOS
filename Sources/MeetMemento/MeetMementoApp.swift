@@ -3,35 +3,33 @@ import SwiftUI
 @main
 struct MeetMementoApp: App {
     @NSApplicationDelegateAdaptor(MeetMementoAppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
 
     var body: some Scene {
         WindowGroup("MeetMemento", id: "main") {
             ContentView()
-                .environmentObject(model)
-                .environmentObject(model.settings)
-                .environmentObject(model.library)
+                .environmentObject(appDelegate.model)
+                .environmentObject(appDelegate.model.settings)
+                .environmentObject(appDelegate.model.library)
                 .frame(minWidth: 780, minHeight: 520)
                 .onAppear {
-                    appDelegate.attach(model)
-                    model.start()
+                    appDelegate.model.start()
                 }
         }
 
         MenuBarExtra {
             MenuBarView()
-                .environmentObject(model)
-                .environmentObject(model.settings)
+                .environmentObject(appDelegate.model)
+                .environmentObject(appDelegate.model.settings)
         } label: {
-            Image(systemName: model.captureState == .recording ? "record.circle.fill" : "waveform.circle")
-                .onAppear { model.start() }
+            Image(systemName: appDelegate.model.captureState == .recording ? "record.circle.fill" : "waveform.circle")
+                .onAppear { appDelegate.model.start() }
         }
         .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView()
-                .environmentObject(model)
-                .environmentObject(model.settings)
+                .environmentObject(appDelegate.model)
+                .environmentObject(appDelegate.model.settings)
         }
     }
 }
@@ -39,37 +37,41 @@ struct MeetMementoApp: App {
 @MainActor
 final class MeetMementoAppDelegate: NSObject, NSApplicationDelegate {
     private var windowObservers: [NSObjectProtocol] = []
-    private weak var model: AppModel?
+    let model = AppModel()
+    private var recreatedMainWindow: NSWindow?
     private var isFinishingActiveRecording = false
-
-    func attach(_ model: AppModel) {
-        self.model = model
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         observeWindowVisibility()
-        if UserDefaults.standard.bool(forKey: "recordingConsentAcknowledgedV1") {
-            // A direct launch stays visible. A background login launch settles
-            // into the menu bar without interrupting the user.
-            NSApp.setActivationPolicy(.regular)
+        // Keep a normal Dock identity even when the library window is closed.
+        // The recorder still runs in the background, while clicking the app can
+        // always bring the library back without relying on accessory-app events.
+        NSApp.setActivationPolicy(.regular)
+        let backgroundLaunch = CommandLine.arguments.contains("--background")
+        if UserDefaults.standard.bool(forKey: "recordingConsentAcknowledgedV1"), backgroundLaunch {
+            // A background login launch stays out of the way. The Dock icon
+            // remains available and a later click recreates the main window.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 guard !NSApp.isActive else { return }
-                NSApp.setActivationPolicy(.accessory)
                 NSApp.windows.filter(\.canBecomeMain).forEach { $0.orderOut(nil) }
             }
         } else {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.showMainWindow()
+            }
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        NSApp.setActivationPolicy(.regular)
-        if !flag {
-            NSApp.windows.first(where: \.canBecomeMain)?.makeKeyAndOrderFront(nil)
-        }
-        NSApp.activate(ignoringOtherApps: true)
+        showMainWindow()
         return true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+        showMainWindow(activate: false)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -81,7 +83,7 @@ final class MeetMementoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, model.activeCapture != nil else { return .terminateNow }
+        guard model.activeCapture != nil else { return .terminateNow }
         guard !isFinishingActiveRecording else { return .terminateLater }
         isFinishingActiveRecording = true
         Task { @MainActor in
@@ -107,19 +109,33 @@ final class MeetMementoAppDelegate: NSObject, NSApplicationDelegate {
         ) { _ in
             NSApp.setActivationPolicy(.regular)
         })
-        windowObservers.append(center.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            DispatchQueue.main.async {
-                let hasVisibleMainWindow = NSApp.windows.contains {
-                    $0.isVisible && $0.canBecomeMain
-                }
-                if !hasVisibleMainWindow {
-                    NSApp.setActivationPolicy(.accessory)
-                }
-            }
-        })
+    }
+
+    private func showMainWindow(activate: Bool = true) {
+        NSApp.setActivationPolicy(.regular)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else if let window = recreatedMainWindow {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            let rootView = ContentView()
+                .environmentObject(model)
+                .environmentObject(model.settings)
+                .environmentObject(model.library)
+                .frame(minWidth: 780, minHeight: 520)
+            let controller = NSHostingController(rootView: rootView)
+            let window = NSWindow(contentViewController: controller)
+            window.title = "MeetMemento"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.minSize = NSSize(width: 780, height: 520)
+            window.setContentSize(NSSize(width: 1180, height: 760))
+            window.center()
+            window.isReleasedWhenClosed = false
+            recreatedMainWindow = window
+            window.makeKeyAndOrderFront(nil)
+        }
+        if activate { NSApp.activate(ignoringOtherApps: true) }
     }
 }

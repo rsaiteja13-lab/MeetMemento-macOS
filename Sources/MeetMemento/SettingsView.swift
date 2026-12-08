@@ -22,9 +22,6 @@ struct SettingsView: View {
                 PermissionRow(title: "Microphone", granted: model.permissions.microphone) {
                     Task { await model.requestMicrophoneAccess() }
                 }
-                PermissionRow(title: "Speech Recognition", granted: model.permissions.speechRecognition) {
-                    Task { await model.requestSpeechAccess() }
-                }
                 PermissionRow(title: "Calendar (optional)", granted: model.permissions.calendar) {
                     Task { await model.requestCalendarAccess() }
                 }
@@ -32,9 +29,9 @@ struct SettingsView: View {
             }
 
             Section("Privacy") {
-                Text("Your recordings stay on this Mac. If on-device recognition isn’t available for your language, macOS may use Apple’s speech service to create the transcript.")
+                Text("Your video and audio recordings stay on this Mac.")
                     .foregroundStyle(.secondary)
-                Text("Meeting names can come from events in Apple Calendar, including connected Outlook calendars. Without Calendar access, MeetMemento creates names from the transcript.")
+                Text("Meeting names can come from events in Apple Calendar, including connected Outlook calendars.")
                     .foregroundStyle(.secondary)
                 Button("Open Recordings Folder") { model.openRecordingsFolder() }
             }

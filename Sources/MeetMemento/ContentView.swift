@@ -25,7 +25,6 @@ struct ContentView: View {
         guard !searchText.isEmpty else { return library.meetings }
         return library.meetings.filter {
             $0.title.localizedCaseInsensitiveContains(searchText)
-                || ($0.transcript?.localizedCaseInsensitiveContains(searchText) ?? false)
         }
     }
 
@@ -48,7 +47,7 @@ struct ContentView: View {
                     meetingPendingDeletion = nil
                 }
             } message: { meeting in
-                Text("“\(meeting.title)” and its audio, video, and transcript will be moved together. You can recover it from macOS Trash.")
+                Text("“\(meeting.title)” and its audio and video will be moved together. You can recover it from macOS Trash.")
             }
             .confirmationDialog(
                 "Move \(selectedMeetingIDs.count) recordings to Trash?",
@@ -60,7 +59,7 @@ struct ContentView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Each selected recording and its audio, video, and transcript will be moved together. You can recover them from macOS Trash.")
+                Text("Each selected recording and its audio and video will be moved together. You can recover them from macOS Trash.")
             }
     }
 
@@ -206,12 +205,7 @@ struct ContentView: View {
                 ) {}
             }
             .buttonStyle(.plain)
-            .disabled(meeting.transcriptionStatus == .processing)
-            .help(
-                meeting.transcriptionStatus == .processing
-                    ? "Wait for this transcript to finish before deleting the recording"
-                    : "Select this recording"
-            )
+            .help("Select this recording")
         } else {
             MeetingRow(
                 meeting: meeting,
@@ -348,7 +342,7 @@ struct ContentView: View {
     }
 
     private var selectableFilteredMeetings: [MeetingRecord] {
-        filteredMeetings.filter { $0.transcriptionStatus != .processing }
+        filteredMeetings
     }
 
     private var allVisibleMeetingsSelected: Bool {
@@ -362,7 +356,6 @@ struct ContentView: View {
     }
 
     private func toggleMeetingSelection(_ meeting: MeetingRecord) {
-        guard meeting.transcriptionStatus != .processing else { return }
         if selectedMeetingIDs.contains(meeting.id) {
             selectedMeetingIDs.remove(meeting.id)
         } else {
@@ -466,7 +459,6 @@ private struct ActiveRecordingView: View {
                 CaptureTile(icon: "video.fill", title: "Meeting video", isAvailable: true)
                 CaptureTile(icon: "waveform", title: "Meeting audio", isAvailable: true)
                 CaptureTile(icon: "mic.fill", title: "Your voice", isAvailable: model.permissions.microphone)
-                CaptureTile(icon: "text.quote", title: "Transcript", isAvailable: model.permissions.speechRecognition)
             }
             .frame(maxWidth: 720)
 
@@ -549,12 +541,6 @@ private struct MeetingRow: View {
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                Label(
-                    meeting.transcriptionStatus.label,
-                    systemImage: meeting.transcriptionStatus == .complete ? "checkmark.circle.fill" : "waveform"
-                )
-                .font(.caption2)
-                .foregroundStyle(meeting.transcriptionStatus == .failed ? .red : .secondary)
             }
             Spacer(minLength: 4)
             if !isSelectionMode {
@@ -565,7 +551,6 @@ private struct MeetingRow: View {
                 }
                 .buttonStyle(.plain)
                 .help("Move this recording to Trash")
-                .disabled(meeting.transcriptionStatus == .processing)
             }
         }
         .padding(.horizontal, 7)
@@ -673,7 +658,7 @@ private struct SidebarRecorderCard: View {
     }
 
     private var statusDetail: String {
-        if model.captureState == .recording { return "Saving video, audio, and transcript" }
+        if model.captureState == .recording { return "Saving video and audio" }
         if !model.permissions.screenRecording {
             return "Open Home to finish setup"
         }
@@ -693,7 +678,7 @@ private struct HomeDashboardView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Your meetings, remembered.")
                             .font(.system(size: 32, weight: .bold, design: .rounded))
-                        Text("Automatically save meeting video, audio, and transcripts from Zoom, Google Meet, Teams, Webex, and other calling apps.")
+                        Text("Automatically save meeting video and audio from Zoom, Google Meet, Teams, Webex, and other calling apps.")
                             .font(.title3)
                             .foregroundStyle(.secondary)
                     }
@@ -703,7 +688,6 @@ private struct HomeDashboardView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
                     FeatureCard(icon: "video.fill", title: "Video and full audio", detail: "Meeting video and complete system audio")
-                    FeatureCard(icon: "text.quote", title: "Searchable transcript", detail: "Find exactly what was said")
                     FeatureCard(icon: "calendar", title: "Easy to revisit", detail: "Organized by month and day")
                 }
 
@@ -762,7 +746,6 @@ private struct RecorderHeroCard: View {
                 HStack(spacing: 16) {
                     PermissionStatusLabel(title: "Screen and meeting audio", granted: model.permissions.screenRecording)
                     PermissionStatusLabel(title: "Your voice", granted: !settings.includeMicrophone || model.permissions.microphone)
-                    PermissionStatusLabel(title: "Transcript", granted: model.permissions.speechRecognition)
                 }
             }
         }
@@ -805,8 +788,6 @@ private struct RecorderHeroCard: View {
             return "Turn on MeetMemento in Screen & System Audio Recording. The app will reopen once and confirm the change automatically."
         case .microphone:
             return "Allow microphone access so your side of the conversation is included."
-        case .speechRecognition:
-            return "Allow Speech Recognition so new recordings receive transcripts."
         case nil:
             break
         }

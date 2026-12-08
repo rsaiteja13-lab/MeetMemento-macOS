@@ -5,7 +5,6 @@ enum CaptureState: Equatable {
     case starting
     case recording
     case stopping
-    case transcribing
     case failed(String)
 
     var label: String {
@@ -14,7 +13,6 @@ enum CaptureState: Equatable {
         case .starting: return "Starting…"
         case .recording: return "Recording"
         case .stopping: return "Saving…"
-        case .transcribing: return "Creating transcript…"
         case .failed(let message): return message
         }
     }
@@ -108,6 +106,7 @@ enum MeetingState: Equatable {
 }
 
 enum TranscriptionStatus: String, Codable {
+    case disabled
     case pending
     case processing
     case complete
@@ -116,6 +115,7 @@ enum TranscriptionStatus: String, Codable {
 
     var label: String {
         switch self {
+        case .disabled: return "Recording saved"
         case .pending: return "Transcript queued"
         case .processing: return "Creating transcript"
         case .complete: return "Transcript ready"
@@ -148,7 +148,6 @@ struct MeetingRecord: Codable, Identifiable, Hashable {
 enum MeetingExportKind: String, CaseIterable, Identifiable {
     case audio
     case video
-    case transcript
 
     var id: String { rawValue }
 
@@ -156,7 +155,6 @@ enum MeetingExportKind: String, CaseIterable, Identifiable {
         switch self {
         case .audio: return "Audio"
         case .video: return "Video"
-        case .transcript: return "Transcript"
         }
     }
 
@@ -164,31 +162,21 @@ enum MeetingExportKind: String, CaseIterable, Identifiable {
         switch self {
         case .audio: return "waveform"
         case .video: return "video.fill"
-        case .transcript: return "text.quote"
         }
     }
-}
-
-struct TranscriptSegment: Sendable {
-    let source: String
-    let timestamp: TimeInterval
-    let duration: TimeInterval
-    let text: String
 }
 
 struct PermissionSnapshot: Equatable {
     var screenRecording = false
     var microphone = false
-    var speechRecognition = false
     var calendar = false
 
     var captureReady: Bool { screenRecording }
-    var allReady: Bool { screenRecording && microphone && speechRecognition }
+    var allReady: Bool { screenRecording && microphone }
 
     func firstMissingRequiredPermission(includeMicrophone: Bool) -> RequiredPermission? {
         if !screenRecording { return .screenRecording }
         if includeMicrophone && !microphone { return .microphone }
-        if !speechRecognition { return .speechRecognition }
         return nil
     }
 }
@@ -196,7 +184,6 @@ struct PermissionSnapshot: Equatable {
 enum RequiredPermission: Equatable {
     case screenRecording
     case microphone
-    case speechRecognition
 }
 
 struct ActiveCapture {
