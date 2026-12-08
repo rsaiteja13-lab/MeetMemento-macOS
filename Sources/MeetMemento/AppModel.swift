@@ -121,6 +121,7 @@ final class AppModel: ObservableObject {
             Task {
                 await recoverInterruptedRecordings()
                 await auditSavedVideos()
+                await auditSavedAudio()
             }
         }
     }
@@ -604,15 +605,21 @@ final class AppModel: ObservableObject {
             url: capture.videoURL,
             expectedDuration: endedAt.timeIntervalSince(capture.startedAt)
         )
-        let systemAudioDuration = await mediaDuration(of: capture.systemAudioURL)
-        let microphoneDuration: TimeInterval
+        let systemAudioValidation = await MeetingAudioValidator.validate(
+            url: capture.systemAudioURL,
+            expectedDuration: recordedDuration
+        )
+        let microphoneValidation: MeetingAudioValidation
         if let microphoneURL = capture.microphoneURL {
-            microphoneDuration = await mediaDuration(of: microphoneURL)
+            microphoneValidation = await MeetingAudioValidator.validate(
+                url: microphoneURL,
+                expectedDuration: recordedDuration
+            )
         } else {
-            microphoneDuration = 0
+            microphoneValidation = MeetingAudioValidation(isPlayable: false, duration: 0, warning: nil)
         }
-        let systemAudioExists = systemAudioDuration > 0.5
-        let microphoneExists = microphoneDuration > 0.5
+        let systemAudioExists = systemAudioValidation.isPlayable
+        let microphoneExists = microphoneValidation.isPlayable
 
         var combinedAudioFile: String?
         var saveErrors = capture.startupWarnings + errors.compactMap { error -> String? in
@@ -627,9 +634,13 @@ final class AppModel: ObservableObject {
            !saveErrors.contains(videoWarning) {
             saveErrors.append(videoWarning)
         }
-        if !systemAudioExists,
-           !saveErrors.contains(where: { $0.localizedCaseInsensitiveContains("meeting audio") }) {
-            saveErrors.append("Meeting audio wasn’t captured or couldn’t be saved.")
+        if let audioWarning = systemAudioValidation.warning,
+           !saveErrors.contains(audioWarning) {
+            saveErrors.append(
+                microphoneExists
+                    ? "\(audioWarning) Your microphone track is available and will be used for playback."
+                    : audioWarning
+            )
         }
         if capture.microphoneURL != nil,
            !microphoneExists,
@@ -640,11 +651,12 @@ final class AppModel: ObservableObject {
         // speaker-fed microphone into system audio creates a delayed duplicate of
         // the remote participants (audible echo). The clean system track is the
         // default playback audio; the microphone remains available in Export All.
-        if systemAudioExists {
-            combinedAudioFile = capture.systemAudioURL.lastPathComponent
-        } else if microphoneExists {
-            combinedAudioFile = capture.microphoneURL?.lastPathComponent
-        }
+        combinedAudioFile = MeetingAudioSelectionPolicy.preferredFile(
+            systemAudioFile: capture.systemAudioURL.lastPathComponent,
+            systemAudioPlayable: systemAudioExists,
+            microphoneFile: capture.microphoneURL?.lastPathComponent,
+            microphonePlayable: microphoneExists
+        )
 
         let meeting = MeetingRecord(
             id: capture.id,
@@ -980,6 +992,71 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func auditSavedAudio() async {
+        let savedMeetings = library.meetings
+        for original in savedMeetings {
+            let folder = library.folder(for: original)
+            var meeting = original
+            var changed = false
+
+            var systemPlayable = false
+            if let file = original.systemAudioFile {
+                let validation = await MeetingAudioValidator.validate(
+                    url: folder.appendingPathComponent(file),
+                    expectedDuration: original.duration
+                )
+                systemPlayable = validation.isPlayable
+                if !validation.isPlayable {
+                    // Preserve the raw file in the recording folder for future
+                    // recovery, but do not keep selecting an undecodable track.
+                    meeting.systemAudioFile = nil
+                    changed = true
+                    let warning = "The original meeting-audio track can’t be decoded on this Mac. MeetMemento will use another playable track when one is available."
+                    if meeting.errorMessage?.contains(warning) != true {
+                        meeting.errorMessage = [meeting.errorMessage, warning]
+                            .compactMap { $0 }
+                            .joined(separator: "\n")
+                    }
+                }
+            }
+
+            var microphonePlayable = false
+            if let file = original.microphoneFile {
+                let validation = await MeetingAudioValidator.validate(
+                    url: folder.appendingPathComponent(file),
+                    expectedDuration: original.duration
+                )
+                microphonePlayable = validation.isPlayable
+            }
+
+            var alternateCombinedPlayable = false
+            if let file = original.combinedAudioFile,
+               file != original.systemAudioFile,
+               file != original.microphoneFile {
+                let validation = await MeetingAudioValidator.validate(
+                    url: folder.appendingPathComponent(file),
+                    expectedDuration: original.duration
+                )
+                alternateCombinedPlayable = validation.isPlayable
+            }
+
+            let preferredFile = MeetingAudioSelectionPolicy.preferredFile(
+                systemAudioFile: original.systemAudioFile,
+                systemAudioPlayable: systemPlayable,
+                combinedAudioFile: original.combinedAudioFile,
+                combinedAudioPlayable: alternateCombinedPlayable,
+                microphoneFile: original.microphoneFile,
+                microphonePlayable: microphonePlayable
+            )
+            if meeting.combinedAudioFile != preferredFile {
+                meeting.combinedAudioFile = preferredFile
+                changed = true
+            }
+
+            if changed { try? library.save(meeting) }
+        }
+    }
+
     private func recoverInterruptedRecordings() async {
         let fileManager = FileManager.default
         let folders = (try? fileManager.contentsOfDirectory(
@@ -1003,7 +1080,11 @@ final class AppModel: ObservableObject {
             let modernVideoURL = folder.appendingPathComponent("meeting-screen.mp4")
             let legacyVideoURL = folder.appendingPathComponent("zoom-screen.mp4")
             let videoURL = fileIsNonempty(modernVideoURL) ? modernVideoURL : legacyVideoURL
-            let systemAudioURL = folder.appendingPathComponent("meeting-audio.m4a")
+            let modernSystemAudioURL = folder.appendingPathComponent("meeting-audio.caf")
+            let legacySystemAudioURL = folder.appendingPathComponent("meeting-audio.m4a")
+            let systemAudioURL = fileIsNonempty(modernSystemAudioURL)
+                ? modernSystemAudioURL
+                : legacySystemAudioURL
             let microphoneURL = folder.appendingPathComponent("my-microphone.caf")
             let combinedAudioURL = folder.appendingPathComponent("full-meeting-audio.m4a")
 
@@ -1090,6 +1171,7 @@ final class AppModel: ObservableObject {
         [
             "meeting-screen.mp4",
             "zoom-screen.mp4",
+            "meeting-audio.caf",
             "meeting-audio.m4a",
             "my-microphone.caf",
             "full-meeting-audio.m4a"

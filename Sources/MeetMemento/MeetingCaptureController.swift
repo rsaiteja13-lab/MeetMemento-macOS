@@ -11,7 +11,7 @@ final class MeetingCaptureController {
     ) async throws -> ActiveCapture {
         try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
         let videoURL = folderURL.appendingPathComponent("meeting-screen.mp4")
-        let systemAudioURL = folderURL.appendingPathComponent("meeting-audio.m4a")
+        let systemAudioURL = folderURL.appendingPathComponent("meeting-audio.caf")
         let microphoneURL = includeMicrophone ? folderURL.appendingPathComponent("my-microphone.caf") : nil
 
         var startupWarnings: [String] = []

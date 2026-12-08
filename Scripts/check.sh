@@ -23,3 +23,11 @@ export CLANG_MODULE_CACHE_PATH="$MODULE_CACHE"
     "$PROJECT_DIR/Tests/CheckMain.swift" \
     -o "$CHECK_BINARY"
 "$CHECK_BINARY"
+
+if rg -q 'writer\.movieFragmentInterval\s*=' "$PROJECT_DIR/Sources/MeetMemento/SystemAudioCapture.swift"; then
+    echo "System audio must not use fragmented M4A/CAF writing." >&2
+    exit 1
+fi
+rg -q 'AVFormatIDKey: kAudioFormatLinearPCM' "$PROJECT_DIR/Sources/MeetMemento/SystemAudioCapture.swift"
+rg -q 'meeting-audio.caf' "$PROJECT_DIR/Sources/MeetMemento/MeetingCaptureController.swift"
+rg -q 'Task\.detached\(priority: \.utility\)' "$PROJECT_DIR/Sources/MeetMemento/MeetingAudioValidator.swift"

@@ -14,6 +14,7 @@ struct MeetingDetector {
 
     func currentDetection() -> MeetingDetection {
         let applications = NSWorkspace.shared.runningApplications
+        let ownProcessID = ProcessInfo.processInfo.processIdentifier
         // NSWorkspace can briefly return the same process more than once while
         // an application is launching, terminating, or replacing a helper.
         // Dictionary(uniqueKeysWithValues:) traps on that perfectly valid
@@ -54,11 +55,21 @@ struct MeetingDetector {
         var candidates: [Candidate] = []
         for window in windows {
             guard let ownerPID = window[kCGWindowOwnerPID as String] as? pid_t,
+                  ownerPID != ownProcessID,
                   let owner = applicationsByPID[ownerPID],
                   let layer = window[kCGWindowLayer as String] as? Int,
                   layer == 0 else { continue }
 
             let title = window[kCGWindowName as String] as? String ?? ""
+            let bundleID = owner.bundleIdentifier ?? ""
+            let name = owner.localizedName ?? ""
+            // Saved meeting titles are shown in MeetMemento's own window title.
+            // Never let a title such as “Zoom Meeting” turn playback of a saved
+            // recording into evidence that a live call has started.
+            guard !MeetingSignalClassifier.isRecorderApplication(
+                bundleIdentifier: bundleID,
+                localizedName: name
+            ) else { continue }
             let ownedByMeetingHelper = meetingHelperPIDs.contains(ownerPID)
             let isOnScreen = (window[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
             let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
@@ -78,8 +89,6 @@ struct MeetingDetector {
                     width: width,
                     height: height
                ) { continue }
-            let bundleID = owner.bundleIdentifier ?? ""
-            let name = owner.localizedName ?? ""
             guard let match = MeetingSignalClassifier.windowMatch(
                 bundleIdentifier: bundleID,
                 localizedName: name,

@@ -274,8 +274,11 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     }
 
     private func prepareAudioWriter(using sampleBuffer: CMSampleBuffer) throws {
-        let writer = try AVAssetWriter(outputURL: audioOutputURL, fileType: .m4a)
-        writer.movieFragmentInterval = CMTime(seconds: 5, preferredTimescale: 600)
+        // Use uncompressed PCM in a CAF container. AAC writing on macOS 27 can
+        // report success while producing a track that AVFoundation cannot decode
+        // (`fmt?`). CAF is large but durable, streamable, and independently
+        // readable even after long meetings or output-device changes.
+        let writer = try AVAssetWriter(outputURL: audioOutputURL, fileType: .caf)
         let input = AVAssetWriterInput(
             mediaType: .audio,
             outputSettings: Self.audioSettings,
@@ -442,10 +445,13 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     }
 
     private static let audioSettings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatMPEG4AAC,
+        AVFormatIDKey: kAudioFormatLinearPCM,
         AVSampleRateKey: 48_000,
         AVNumberOfChannelsKey: 2,
-        AVEncoderBitRateKey: 128_000
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false
     ]
 
     private static func isCompleteVideoFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {

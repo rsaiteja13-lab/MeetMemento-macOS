@@ -77,6 +77,22 @@ enum MeetingRetentionPolicy {
     }
 }
 
+enum MeetingAudioSelectionPolicy {
+    static func preferredFile(
+        systemAudioFile: String?,
+        systemAudioPlayable: Bool,
+        combinedAudioFile: String? = nil,
+        combinedAudioPlayable: Bool = false,
+        microphoneFile: String?,
+        microphonePlayable: Bool
+    ) -> String? {
+        if systemAudioPlayable { return systemAudioFile }
+        if combinedAudioPlayable { return combinedAudioFile }
+        if microphonePlayable { return microphoneFile }
+        return nil
+    }
+}
+
 enum MeetingState: Equatable {
     case notRunning
     case open

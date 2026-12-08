@@ -59,6 +59,8 @@ struct MeetingDetection: Equatable {
 }
 
 enum MeetingSignalClassifier {
+    private static let recorderBundleIdentifier = "com.meetmemento.mac"
+
     private static let browserTokens = [
         "com.google.chrome", "com.microsoft.edgemac", "org.mozilla.firefox",
         "com.apple.safari", "com.brave.browser", "com.operasoftware.opera",
@@ -81,6 +83,17 @@ enum MeetingSignalClassifier {
     static func isBrowser(bundleIdentifier: String, localizedName: String) -> Bool {
         let identity = "\(bundleIdentifier) \(localizedName)".lowercased()
         return browserTokens.contains { identity.contains($0) }
+    }
+
+    static func isRecorderApplication(
+        bundleIdentifier: String,
+        localizedName: String
+    ) -> Bool {
+        let bundleID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedName = localizedName
+            .lowercased()
+            .filter { $0.isLetter || $0.isNumber }
+        return bundleID == recorderBundleIdentifier || normalizedName == "meetmemento"
     }
 
     static func isMeetingHelper(bundleIdentifier: String, localizedName: String) -> Bool {
@@ -150,45 +163,71 @@ enum MeetingSignalClassifier {
     ) -> MeetingWindowMatch? {
         let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !title.isEmpty,
+              !isRecorderApplication(
+                bundleIdentifier: bundleIdentifier,
+                localizedName: localizedName
+              ),
               !endedTokens.contains(where: title.contains) else { return nil }
 
         if ownedByMeetingHelper {
             return MeetingWindowMatch(provider: .zoom, score: 150)
         }
-        if title.contains("zoom meeting") { return .init(provider: .zoom, score: 145) }
-        if title.contains("zoom webinar") { return .init(provider: .zoom, score: 142) }
+        let applicationProvider = applicationProvider(
+            bundleIdentifier: bundleIdentifier,
+            localizedName: localizedName
+        )
+        let browserOwned = isBrowser(
+            bundleIdentifier: bundleIdentifier,
+            localizedName: localizedName
+        )
+        func supportedOwner(for provider: MeetingProvider) -> Bool {
+            browserOwned || applicationProvider == provider
+        }
+
+        if title.contains("zoom meeting"), supportedOwner(for: .zoom) {
+            return .init(provider: .zoom, score: 145)
+        }
+        if title.contains("zoom webinar"), supportedOwner(for: .zoom) {
+            return .init(provider: .zoom, score: 142)
+        }
         if title.contains("waiting room")
-            && applicationProvider(bundleIdentifier: bundleIdentifier, localizedName: localizedName) == .zoom {
+            && applicationProvider == .zoom {
             return .init(provider: .zoom, score: 138)
         }
         if (title.contains("google meet") || title.contains("meet.google.com") || title.hasPrefix("meet -"))
-            && !title.contains("help") {
+            && !title.contains("help")
+            && browserOwned {
             return .init(provider: .googleMeet, score: 140)
         }
-        if title.contains("teams meeting")
+        if (title.contains("teams meeting")
             || title.contains("meeting | microsoft teams")
             || title.contains("meeting - microsoft teams")
-            || title.contains("live event | microsoft teams") {
+            || title.contains("live event | microsoft teams"))
+            && supportedOwner(for: .microsoftTeams) {
             return .init(provider: .microsoftTeams, score: 140)
         }
-        if title.contains("webex") && containsCallSignal(title) {
+        if title.contains("webex"),
+           containsCallSignal(title),
+           supportedOwner(for: .webex) {
             return .init(provider: .webex, score: 135)
         }
         if title.contains("huddle")
-            && (title.contains("slack")
-                || applicationProvider(bundleIdentifier: bundleIdentifier, localizedName: localizedName) == .slack) {
+            && supportedOwner(for: .slack) {
             return .init(provider: .slack, score: 134)
         }
-        if title.contains("jitsi meet") || title.contains("meet.jit.si") {
+        if (title.contains("jitsi meet") || title.contains("meet.jit.si")),
+           supportedOwner(for: .jitsi) {
             return .init(provider: .jitsi, score: 132)
         }
-        if title.contains("whereby") && containsCallSignal(title) {
+        if title.contains("whereby"), containsCallSignal(title), supportedOwner(for: .whereby) {
             return .init(provider: .whereby, score: 130)
         }
-        if title.contains("ringcentral") && containsCallSignal(title) {
+        if title.contains("ringcentral"), containsCallSignal(title), supportedOwner(for: .ringCentral) {
             return .init(provider: .ringCentral, score: 130)
         }
-        if (title.contains("goto meeting") || title.contains("gotomeeting")) && containsCallSignal(title) {
+        if (title.contains("goto meeting") || title.contains("gotomeeting")),
+           containsCallSignal(title),
+           supportedOwner(for: .goTo) {
             return .init(provider: .goTo, score: 130)
         }
         if ["video call", "voice call", "conference call", "in a call", "meeting room", "live webinar"]
@@ -196,10 +235,7 @@ enum MeetingSignalClassifier {
             return .init(provider: .other, score: 102)
         }
 
-        guard let provider = applicationProvider(
-            bundleIdentifier: bundleIdentifier,
-            localizedName: localizedName
-        ) else { return nil }
+        guard let provider = applicationProvider else { return nil }
 
         switch provider {
         case .zoom:

@@ -116,6 +116,30 @@ struct MeetMementoChecks {
             localizedName: "New Calling App",
             title: "Video call with Priya"
         )?.provider == .other)
+        precondition(MeetingSignalClassifier.isRecorderApplication(
+            bundleIdentifier: "com.meetmemento.mac",
+            localizedName: "MeetMemento"
+        ))
+        precondition(MeetingSignalClassifier.windowMatch(
+            bundleIdentifier: "com.meetmemento.mac",
+            localizedName: "MeetMemento",
+            title: "Teja's Zoom Meeting"
+        ) == nil)
+        precondition(MeetingSignalClassifier.windowMatch(
+            bundleIdentifier: "com.apple.Notes",
+            localizedName: "Notes",
+            title: "Zoom Meeting notes"
+        ) == nil)
+        precondition(MeetingSignalClassifier.windowMatch(
+            bundleIdentifier: "com.google.Chrome",
+            localizedName: "Google Chrome",
+            title: "Zoom Meeting"
+        )?.provider == .zoom)
+        precondition(MeetingSignalClassifier.windowMatch(
+            bundleIdentifier: "us.zoom.xos",
+            localizedName: "zoom.us",
+            title: "Zoom Meeting"
+        )?.provider == .zoom)
 
         let noAccess = PermissionSnapshot()
         precondition(noAccess.firstMissingRequiredPermission(includeMicrophone: true) == .screenRecording)
@@ -145,6 +169,26 @@ struct MeetMementoChecks {
             endedAt: retentionNow.addingTimeInterval(-MeetingRetentionPolicy.retentionInterval),
             now: retentionNow
         ))
+        precondition(MeetingAudioSelectionPolicy.preferredFile(
+            systemAudioFile: "meeting-audio.caf",
+            systemAudioPlayable: true,
+            microphoneFile: "my-microphone.caf",
+            microphonePlayable: true
+        ) == "meeting-audio.caf")
+        precondition(MeetingAudioSelectionPolicy.preferredFile(
+            systemAudioFile: "meeting-audio.m4a",
+            systemAudioPlayable: false,
+            microphoneFile: "my-microphone.caf",
+            microphonePlayable: true
+        ) == "my-microphone.caf")
+        precondition(MeetingAudioSelectionPolicy.preferredFile(
+            systemAudioFile: "meeting-audio.m4a",
+            systemAudioPlayable: false,
+            combinedAudioFile: "recovered-meeting-audio.wav",
+            combinedAudioPlayable: true,
+            microphoneFile: "my-microphone.caf",
+            microphonePlayable: true
+        ) == "recovered-meeting-audio.wav")
         print("MeetMemento checks passed")
     }
 }
